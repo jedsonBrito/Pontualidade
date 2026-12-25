@@ -36,13 +36,18 @@ def parametros(sb: Client) -> dict[str, str]:
     return {p["chave"]: p["valor"] for p in sb.table("parametros").select("*").execute().data}
 
 
-def carregar_malha(sb: Client, df: pd.DataFrame, arquivo: str, hoje: date) -> dict:
+FONTE_SIROS = "SIROS"
+
+
+def carregar_malha(sb: Client, df, arquivo: str, hoje: date) -> dict:
     """Grava a malha sem apagar resultados já obtidos.
 
-    - Remove movimentos FUTUROS ainda 'programado' do mesmo aeroporto no intervalo do arquivo
-      (a nova versão da malha substitui a anterior).
+    - Remove movimentos FUTUROS ainda 'programado' do mesmo aeroporto no intervalo dos dados e da
+      mesma origem (SIROS substitui SIROS; arquivo de malha substitui arquivo de malha).
     - Insere os movimentos novos; os que já existem (inclusive já casados) ficam intactos.
     """
+    if not isinstance(df, pd.DataFrame):
+        df = pd.DataFrame(df)
     if df.empty:
         return {"inseridos": 0, "removidos": 0}
     removidos = 0
@@ -50,16 +55,25 @@ def carregar_malha(sb: Client, df: pd.DataFrame, arquivo: str, hoje: date) -> di
         ini = max(g["data_op"].min(), hoje.isoformat())
         fim = g["data_op"].max()
         if ini <= fim:
-            r = (sb.table("malha").delete()
+            q = (sb.table("malha").delete()
                  .eq("aeroporto", aero).eq("status", "programado")
-                 .gte("data_op", ini).lte("data_op", fim).execute())
+                 .gte("data_op", ini).lte("data_op", fim))
+            q = q.eq("arquivo", FONTE_SIROS) if arquivo == FONTE_SIROS else q.neq("arquivo", FONTE_SIROS)
+            r = q.execute()
             removidos += len(r.data or [])
-    registros = df.assign(arquivo=arquivo).astype(object).where(df.notna(), None).to_dict("records")
+    d = df.assign(arquivo=arquivo)
+    registros = d.astype(object).where(d.notna(), None).to_dict("records")
     for r in registros:
-        if r.get("assentos") is not None:
+        if r.get("assentos") is not None and not pd.isna(r["assentos"]):
             r["assentos"] = int(r["assentos"])
+        else:
+            r["assentos"] = None
     for i in range(0, len(registros), 500):
         (sb.table("malha")
          .upsert(registros[i:i + 500], on_conflict=CONFLITO_MALHA, ignore_duplicates=True)
          .execute())
     return {"inseridos": len(registros), "removidos": removidos}
+
+
+def definir_parametro(sb: Client, chave: str, valor: str):
+    sb.table("parametros").upsert({"chave": chave, "valor": valor}, on_conflict="chave").execute()

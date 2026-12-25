@@ -13,7 +13,7 @@ import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from otp import db
+from otp import db, siros
 from otp.fr24 import FR24, SemCreditos
 from otp.matching import (MAX_TENTATIVAS, esta_na_vez, escolher, iso, lotes_por_numero, normalizar_voo,
                           nao_encontrado, parse_ts, resultado, status_final)
@@ -70,6 +70,22 @@ def salvar_bruto(sb, voos: list[dict], agora: datetime):
         sb.table("fr24_bruto").upsert(linhas, on_conflict="fr24_id").execute()
 
 
+def sincronizar_siros(sb, params, aeros, agora: datetime, baixar=siros.baixar_voos) -> str:
+    """Atualiza a malha a partir do SIROS/ANAC (ontem, hoje e amanhã), no máximo a cada 6 h."""
+    if params.get("siros_ativo", "1") != "1":
+        return ""
+    ultima = parse_ts(params.get("siros_ultima_sync") or None)
+    if ultima and agora - ultima < timedelta(hours=6):
+        return ""
+    hoje_brt = (agora - timedelta(hours=3)).date()
+    movs = []
+    for d in (hoje_brt - timedelta(days=1), hoje_brt, hoje_brt + timedelta(days=1)):
+        movs.extend(siros.para_movimentos(baixar(d), aeros))
+    r = db.carregar_malha(sb, movs, siros.FONTE, hoje_brt)
+    db.definir_parametro(sb, "siros_ultima_sync", iso(agora))
+    return f"SIROS: {r['inseridos']} movimentos ({r['removidos']} substituídos)"
+
+
 def executar(agora: datetime | None = None) -> dict:
     agora = agora or datetime.now(UTC)
     sb = db.conectar()
@@ -79,6 +95,14 @@ def executar(agora: datetime | None = None) -> dict:
     orc = Orcamento(sb, params, agora)
     janela_h = int(params.get("janela_retroativa_h", 36))
     resumo = {"processados": 0, "mensagem": ""}
+
+    try:
+        msg = sincronizar_siros(sb, params, aeros, agora)
+    except Exception as e:  # SIROS fora do ar não pode parar a coleta
+        msg = f"SIROS indisponível: {str(e)[:150]}"
+    if msg:
+        log.info(msg)
+        resumo["mensagem"] = msg
 
     # Regra de armazenamento do FR24: resposta bruta some após 30 dias.
     sb.table("fr24_bruto").delete().lt("recebido_em", iso(agora - timedelta(days=30))).execute()
@@ -197,7 +221,7 @@ def executar(agora: datetime | None = None) -> dict:
                 else:
                     atualizar(sb, m["id"], status_final(m, voos, aero["icao"]), agora)
     except SemCreditos as e:
-        resumo["mensagem"] = f"Créditos esgotados: {e}"
+        resumo["mensagem"] = (resumo["mensagem"] + " | " if resumo["mensagem"] else "") + f"Créditos esgotados: {e}"
         log.error(resumo["mensagem"])
 
     creditos_api = fr.creditos_30d()

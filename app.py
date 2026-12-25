@@ -82,13 +82,17 @@ def limpar_cache():
 aeros = carregar_aeroportos()
 mapa_tz = dict(zip(aeros["iata"], aeros["tz"])) if not aeros.empty else {}
 mapa_nome = dict(zip(aeros["iata"], aeros["nome"])) if not aeros.empty else {}
+mapa_grupo = dict(zip(aeros["iata"], aeros["grupo"])) if not aeros.empty else {}
 
 # --------------------------------------------------------------------------- filtros
 st.sidebar.title("✈️ OTP BOAB")
 hoje = datetime.now(timezone(timedelta(hours=-3))).date()
 periodo = st.sidebar.date_input("Período (data da malha)", value=(hoje - timedelta(days=6), hoje))
 ini, fim = (periodo if isinstance(periodo, tuple) and len(periodo) == 2 else (hoje, hoje))
-sel_aeros = st.sidebar.multiselect("Aeroportos", list(mapa_nome), default=list(mapa_nome),
+grupos = sorted(set(mapa_grupo.values()))
+sel_grupos = st.sidebar.multiselect("Grupo", grupos, default=grupos)
+opcoes_aero = [a for a in mapa_nome if mapa_grupo.get(a) in sel_grupos]
+sel_aeros = st.sidebar.multiselect("Aeroportos", opcoes_aero, default=opcoes_aero,
                                    format_func=lambda a: f"{a} — {mapa_nome.get(a, '')}")
 tipo = st.sidebar.radio("Tipo de voo", ["Todos", "Regular (J)", "Charter (C)"], horizontal=False)
 if st.sidebar.button("🔄 Atualizar dados"):
@@ -160,8 +164,8 @@ with aba_painel:
                        "(ou à janela de 36 h) e não entram nos indicadores.")
 
         st.subheader("Por aeroporto")
-        tab = pd.DataFrame([{"Aeroporto": a, "Nome": mapa_nome.get(a, ""), **indicadores(g)}
-                            for a, g in df.groupby("aeroporto")])
+        tab = pd.DataFrame([{"Grupo": mapa_grupo.get(a, ""), "Aeroporto": a, "Nome": mapa_nome.get(a, ""), **indicadores(g)}
+                            for a, g in df.groupby("aeroporto")]).sort_values(["Grupo", "Aeroporto"])
         st.dataframe(tab, hide_index=True, width="stretch",
                      column_config={c: st.column_config.NumberColumn(format="%.1f")
                                     for c in ["Cobertura %", "OTP15 cheg. %", "OTP15 part. %",
@@ -215,7 +219,25 @@ with aba_voos:
 
 # --------------------------------------------------------------------------- malha
 with aba_malha:
-    st.subheader("Carregar malha")
+    st.subheader("Malha automática — SIROS/ANAC")
+    _p = db.parametros(sb)
+    st.caption(f"O coletor atualiza a malha pelo SIROS a cada 6 h (ontem, hoje e amanhã; horários em UTC). "
+               f"Última sincronização: **{_p.get('siros_ultima_sync') or 'nunca'}** · "
+               f"ativo: **{'sim' if _p.get('siros_ativo', '1') == '1' else 'não'}**")
+    if st.button("Sincronizar SIROS agora"):
+        import coletor
+        with st.spinner("Baixando voos do SIROS..."):
+            try:
+                _p["siros_ultima_sync"] = ""
+                _p["siros_ativo"] = "1"
+                msg = coletor.sincronizar_siros(sb, _p, db.aeroportos(sb), datetime.now(timezone.utc))
+                st.success(msg)
+                limpar_cache()
+            except Exception as e:
+                st.error(f"Não foi possível acessar o SIROS: {e}")
+
+    st.subheader("Carregar arquivo de malha (ex.: charters)")
+    st.caption("Use para voos que não estão no SIROS, como os fretamentos de Carajás.")
     st.caption("Layout do arquivo de malha (ex.: CKS_W26_20261221.csv). Uma nova versão substitui os "
                "movimentos futuros ainda não medidos; voos já medidos não são alterados.")
     arquivos = st.file_uploader("Arquivos CSV", type=["csv"], accept_multiple_files=True)
@@ -243,9 +265,10 @@ with aba_malha:
     st.subheader("Malha carregada")
     resumo = db.buscar_tudo(sb.table("malha").select("aeroporto,data_op,arquivo"))
     if resumo:
-        r = pd.DataFrame(resumo).groupby("aeroporto").agg(
-            de=("data_op", "min"), ate=("data_op", "max"), movimentos=("data_op", "size"),
-            arquivo=("arquivo", "last")).reset_index()
+        r = pd.DataFrame(resumo)
+        r["origem"] = r["arquivo"].where(r["arquivo"] == "SIROS", "Arquivo")
+        r = r.groupby(["aeroporto", "origem"]).agg(
+            de=("data_op", "min"), ate=("data_op", "max"), movimentos=("data_op", "size")).reset_index()
         st.dataframe(r, hide_index=True, width="stretch")
 
 # --------------------------------------------------------------------------- créditos

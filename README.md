@@ -1,7 +1,8 @@
 # OTP BOAB — pontualidade quase em tempo real (FR24 + malha)
 
 Painel de pontualidade (OTP15), cobertura e regularidade para os aeroportos do BOAB
-(exceto Congonhas): **CGR, CMG, PMG, UDI, UBA, MOC, MAB, STM, CKS e ATM**.
+(exceto Congonhas): **CGR, CMG, PMG, UDI, UBA, MOC, MAB, STM, CKS e ATM**,
+e do ANB: **MCZ, JPA, AJU, JDO e CPV**.
 
 ```
  Malha (CSV)  ──►  Supabase (tabela malha)  ◄──  coletor.py (GitHub Actions, a cada 20 min)  ◄──  API Flightradar24
@@ -12,7 +13,10 @@ Painel de pontualidade (OTP15), cobertura e regularidade para os aeroportos do B
 
 ## Como funciona
 
-1. **A malha é a base.** Cada linha do CSV vira um movimento programado (chegada ou partida).
+1. **A malha é a base.** Ela vem **automaticamente do SIROS/ANAC** (`/api/voos`, horários em UTC):
+   a cada 6 h o coletor baixa ontem, hoje e amanhã e guarda só os voos dos aeroportos monitorados.
+   Arquivos CSV de malha continuam aceitos para o que não está no SIROS (ex.: fretamentos de Carajás);
+   uma origem nunca apaga a outra, e voos repetidos nas duas não duplicam.
 2. **O coletor busca cada movimento poucas vezes**, só depois do horário previsto:
    prog + 40 min → prog + 2 h → prog + 5 h. Busca pelo número do voo, em lotes de até 15.
 3. **Se não achar pelo número** (charters com callsign diferente, como os AD957x de Carajás), faz uma
@@ -70,8 +74,10 @@ cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # e preencha
 streamlit run app.py
 ```
 
-### 4. Carregar a malha
-- Pelo painel: aba **Malha** → envie os CSVs (o aeroporto é lido do nome do arquivo, ex.: `CKS_W26_...`).
+### 4. Malha
+- **SIROS:** automático (parâmetro `siros_ativo` = 1). Para forçar, use o botão *Sincronizar SIROS agora*
+  na aba **Malha**. Se a ANAC bloquear acessos de fora do Brasil, a mensagem aparece no log da coleta.
+- **Arquivo (charters):** pelo painel: aba **Malha** → envie os CSVs (o aeroporto é lido do nome do arquivo, ex.: `CKS_W26_...`).
 - Ou pela linha de comando: `python carregar_malha.py CKS_W26_20261221.csv`
 - **Confirme se os horários do arquivo estão em hora local ou UTC** e marque a opção certa no upload.
 - Uma nova versão da malha substitui só os movimentos **futuros ainda não medidos**.
@@ -103,6 +109,7 @@ coletor.py             coleta FR24 → Supabase (GitHub Actions)
 carregar_malha.py      carga da malha pela linha de comando
 otp/config.py          aeroportos, cias e equipamentos (IATA → ICAO)
 otp/malha.py           leitura do CSV da malha
+otp/siros.py           malha automática pelo SIROS/ANAC
 otp/matching.py        regras de casamento e status (funções puras)
 otp/fr24.py            cliente da API do Flightradar24
 otp/db.py              acesso ao Supabase

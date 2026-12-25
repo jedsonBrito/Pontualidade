@@ -34,6 +34,7 @@ class _Query:
     def _f(self, fn):
         self.filtros.append(fn); return self
     def eq(self, c, v): return self._f(lambda r: r.get(c) == v)
+    def neq(self, c, v): return self._f(lambda r: r.get(c) != v)
     def in_(self, c, vs): return self._f(lambda r: r.get(c) in vs)
     def gte(self, c, v): return self._f(lambda r: r.get(c) is not None and str(r[c]) >= str(v))
     def lte(self, c, v): return self._f(lambda r: r.get(c) is not None and str(r[c]) <= str(v))

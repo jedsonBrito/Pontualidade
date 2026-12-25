@@ -28,6 +28,14 @@ insert into aeroportos (iata, icao, nome, tz, taxi_out_min, taxi_in_min) values
     ('ATM', 'SBHT', 'Altamira',      'America/Belem',         8, 4)
 on conflict (iata) do nothing;
 
+insert into aeroportos (iata, icao, nome, grupo, tz, taxi_out_min, taxi_in_min) values
+    ('MCZ', 'SBMO', 'Maceió',            'ANB', 'America/Maceio',    10, 5),
+    ('JPA', 'SBJP', 'João Pessoa',       'ANB', 'America/Fortaleza',  8, 4),
+    ('AJU', 'SBAR', 'Aracaju',           'ANB', 'America/Maceio',     8, 4),
+    ('JDO', 'SBJU', 'Juazeiro do Norte', 'ANB', 'America/Fortaleza',  8, 4),
+    ('CPV', 'SBKG', 'Campina Grande',    'ANB', 'America/Fortaleza',  8, 4)
+on conflict (iata) do nothing;
+
 -- Malha programada (um registro por movimento) + resultado do casamento --
 create table if not exists malha (
     id                 bigint generated always as identity primary key,
@@ -99,7 +107,9 @@ insert into parametros (chave, valor, descricao) values
     ('orcamento_mensal',   '30000', 'Créditos do plano por mês (Explorer = 30000)'),
     ('creditos_por_item',  '8',     'Créditos estimados por voo devolvido (ajuste com o consumo real)'),
     ('janela_retroativa_h','36',    'Até quantas horas para trás o coletor ainda busca voos'),
-    ('limite_economico',   '0.8',   'Fração da cota diária a partir da qual entra o modo econômico')
+    ('limite_economico',   '0.8',   'Fração da cota diária a partir da qual entra o modo econômico'),
+    ('siros_ativo',        '1',     '1 = malha automática pelo SIROS/ANAC; 0 = só arquivos'),
+    ('siros_ultima_sync',  '',      'Preenchido pelo coletor')
 on conflict (chave) do nothing;
 
 -- Segurança: RLS ligado e sem políticas = só a service_role acessa.

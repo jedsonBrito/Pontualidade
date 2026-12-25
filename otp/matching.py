@@ -37,8 +37,20 @@ def iso(dt: datetime | None) -> str | None:
 def separar_numero(n_voo: str) -> tuple[str, str]:
     """'AD04800' -> ('AD', '4800'); 'G31960' -> ('G3', '1960')."""
     n = (n_voo or "").strip().upper()
+    m = re.match(r"^([A-Z]{3})0*(\d+)[A-Z]?$", n)  # formato ICAO (ex.: AZU4800), vindo do SIROS
+    if m:
+        return m.group(1), m.group(2)
     m = re.match(r"^([A-Z0-9]{2})0*(\d+)[A-Z]?$", n)
     return (m.group(1), m.group(2)) if m else (n[:2], n[2:].lstrip("0"))
+
+
+def cia_icao_de(prefixo: str) -> str | None:
+    return prefixo if len(prefixo) == 3 else CIAS_ICAO.get(prefixo)
+
+
+def tipo_icao_de(equip: str | None) -> str | None:
+    e = (equip or "").upper()
+    return EQUIP_ICAO.get(e) or (e if len(e) == 4 else None)
 
 
 def normalizar_voo(n: str | None) -> str:
@@ -52,7 +64,7 @@ def mesmo_voo(mov: dict, v: dict) -> bool:
     prefixo, num = separar_numero(mov["n_voo"])
     if v.get("flight") and normalizar_voo(v["flight"]) == prefixo + num:
         return True
-    icao = CIAS_ICAO.get(prefixo)
+    icao = cia_icao_de(prefixo)
     cs = (v.get("callsign") or "").upper()
     return bool(icao and cs and re.sub(r"^0+", "", cs[3:]) == num and cs[:3] == icao)
 
@@ -84,8 +96,8 @@ def escolher(mov: dict, voos: list[dict], icao_aero: str, metodo: str = "numero"
     usados = usados or set()
     prog = parse_ts(mov["prog_utc"])
     prefixo, _ = separar_numero(mov["n_voo"])
-    cia_icao = CIAS_ICAO.get(prefixo)
-    tipo_esperado = EQUIP_ICAO.get((mov.get("equipamento") or "").upper())
+    cia_icao = cia_icao_de(prefixo)
+    tipo_esperado = tipo_icao_de(mov.get("equipamento"))
     tol = TOL_NUMERO if metodo == "numero" else TOL_AEROPORTO
 
     melhor, melhor_dist = None, None

@@ -12,6 +12,12 @@ AEROPORTOS = {
     "STM": {"icao": "SBSN", "nome": "Santarém",      "tz": "America/Santarem",     "taxi_out_min": 8,  "taxi_in_min": 4},
     "CKS": {"icao": "SBCJ", "nome": "Carajás",       "tz": "America/Belem",        "taxi_out_min": 8,  "taxi_in_min": 4},
     "ATM": {"icao": "SBHT", "nome": "Altamira",      "tz": "America/Belem",        "taxi_out_min": 8,  "taxi_in_min": 4},
+    # ANB
+    "MCZ": {"icao": "SBMO", "nome": "Maceió",            "tz": "America/Maceio",    "taxi_out_min": 10, "taxi_in_min": 5},
+    "JPA": {"icao": "SBJP", "nome": "João Pessoa",       "tz": "America/Fortaleza", "taxi_out_min": 8,  "taxi_in_min": 4},
+    "AJU": {"icao": "SBAR", "nome": "Aracaju",           "tz": "America/Maceio",    "taxi_out_min": 8,  "taxi_in_min": 4},
+    "JDO": {"icao": "SBJU", "nome": "Juazeiro do Norte", "tz": "America/Fortaleza", "taxi_out_min": 8,  "taxi_in_min": 4},
+    "CPV": {"icao": "SBKG", "nome": "Campina Grande",    "tz": "America/Fortaleza", "taxi_out_min": 8,  "taxi_in_min": 4},
 }
 
 # Código IATA da cia (prefixo do número do voo) -> código ICAO (prefixo do callsign / operating_as)

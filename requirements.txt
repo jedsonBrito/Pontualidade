@@ -1,5 +1,5 @@
 streamlit>=1.50
 pandas>=2.2
 altair>=5
-supabase>=2.9
+supabase>=2.30
 requests>=2.32
