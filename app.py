@@ -1,4 +1,4 @@
-"""Painel de pontualidade (OTP15) — aeroportos BOAB. Rode com: streamlit run app.py"""
+"""Painel de pontualidade (OTP15) — rede Aena Brasil. Rode com: streamlit run app.py"""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
@@ -7,10 +7,11 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from otp import db
+from otp import db, ui
 from otp.malha import aeroporto_do_nome, ler_malha
 
-st.set_page_config(page_title="OTP BOAB", page_icon="✈️", layout="wide")
+st.set_page_config(page_title="Pontualidade | Operações Aena Brasil", page_icon="✈️", layout="wide")
+ui.aplicar_estilo()
 
 STATUS_ROTULO = {
     "programado": "Programado",
@@ -21,8 +22,8 @@ STATUS_ROTULO = {
     "provavel_cancelado": "Provável cancelamento",
 }
 STATUS_COR = {
-    "Realizado": "#2e7d32", "Estimado": "#81c784", "Buscando": "#90a4ae", "Programado": "#cfd8dc",
-    "Sem dado": "#ffb74d", "Provável cancelamento": "#e57373",
+    "Realizado": ui.PETROLEO, "Estimado": ui.PETROLEO_CLARO, "Buscando": "#9AA5B1", "Programado": "#D9DEE3",
+    "Sem dado": ui.AMBAR, "Provável cancelamento": ui.VERMELHO,
 }
 
 
@@ -31,8 +32,8 @@ def senha_ok() -> bool:
     senha = st.secrets.get("APP_PASSWORD")
     if not senha or st.session_state.get("autenticado"):
         return True
+    ui.cabecalho("Pontualidade da Rede", "Acesso restrito — informe a senha do painel.")
     with st.form("login"):
-        st.subheader("OTP BOAB")
         tentativa = st.text_input("Senha", type="password")
         if st.form_submit_button("Entrar"):
             if tentativa == senha:
@@ -85,7 +86,8 @@ mapa_nome = dict(zip(aeros["iata"], aeros["nome"])) if not aeros.empty else {}
 mapa_grupo = dict(zip(aeros["iata"], aeros["grupo"])) if not aeros.empty else {}
 
 # --------------------------------------------------------------------------- filtros
-st.sidebar.title("✈️ OTP BOAB")
+st.sidebar.markdown('<div class="marca-lateral">Pontualidade <span>OTP15</span></div>'
+                    '<div class="sub-lateral">Operações Corporativo · Aena Brasil</div>', unsafe_allow_html=True)
 hoje = datetime.now(timezone(timedelta(hours=-3))).date()
 periodo = st.sidebar.date_input("Período (data da malha)", value=(hoje - timedelta(days=6), hoje))
 ini, fim = (periodo if isinstance(periodo, tuple) and len(periodo) == 2 else (hoje, hoje))
@@ -140,67 +142,95 @@ def indicadores(g: pd.DataFrame) -> dict:
     }
 
 
+agora_brt = datetime.now(timezone(timedelta(hours=-3)))
+ui.cabecalho("Pontualidade da Rede", "Acompanhamento do OTP15 quase em tempo real nos aeroportos da Aena Brasil.",
+             "Atualizado em", agora_brt.strftime("%d/%m/%Y %H:%M"))
+
 aba_painel, aba_voos, aba_malha, aba_cred, aba_cfg = st.tabs(
-    ["📊 Painel", "🛫 Voos", "📁 Malha", "💳 Créditos", "⚙️ Configuração"])
+    ["Painel", "Voos", "Malha Aérea", "Créditos", "Configuração"])
 
 # --------------------------------------------------------------------------- painel
 with aba_painel:
     if df.empty:
-        st.info("Nenhum movimento no período. Carregue a malha na aba **Malha**.")
+        st.info("Nenhum movimento no período. A malha entra automaticamente pelo SIROS — veja a aba **Malha**.")
     else:
         k = indicadores(df)
-        c = st.columns(6)
-        fmt = lambda v, suf="%": "—" if v is None or pd.isna(v) else f"{v:.1f}{suf}"
-        c[0].metric("Programados", k["Programados"])
-        c[1].metric("OTP15 chegadas", fmt(k["OTP15 cheg. %"]))
-        c[2].metric("OTP15 partidas", fmt(k["OTP15 part. %"]))
-        c[3].metric("Cobertura FR24", fmt(k["Cobertura %"]), help="Medidos ÷ movimentos já encerrados")
-        c[4].metric("Regularidade", fmt(k["Regularidade %"]), help="1 − prováveis cancelamentos ÷ encerrados")
-        c[5].metric("Atraso médio", fmt(k["Atraso médio (min)"], " min"))
-        st.caption("OTP15 = calço estimado (pouso + táxi-in / decolagem − táxi-out) até 15 min do programado. "
-                   "Voos 'sem dado' e 'provável cancelamento' ficam fora do OTP.")
-        if k["Fora da coleta"]:
-            st.caption(f"ℹ️ {k['Fora da coleta']} movimentos do período são anteriores ao início da coleta "
-                       "(ou à janela de 36 h) e não entram nos indicadores.")
+        pct = lambda v: "—" if v is None or pd.isna(v) else f"{v:.1f}%".replace(".", ",")
+        n_aero = df["aeroporto"].nunique()
+        medidos_txt = f"{k['Medidos']:,}".replace(",", ".")
+        ui.faixa_numeros("Nossa pontualidade em", "números", [
+            (str(n_aero), "Aeroportos"),
+            (medidos_txt, "Voos medidos"),
+            (pct(k["OTP15 cheg. %"]), "OTP15 chegadas"),
+            (pct(k["OTP15 part. %"]), "OTP15 partidas"),
+            (pct(k["Cobertura %"]), "Cobertura FR24"),
+        ], nota=f"Período {ini:%d/%m} a {fim:%d/%m} · malha SIROS/ANAC + Flightradar24 · "
+                f"calço estimado (pouso + táxi-in / decolagem − táxi-out), tolerância de 15 min")
 
-        st.subheader("Por aeroporto")
-        tab = pd.DataFrame([{"Grupo": mapa_grupo.get(a, ""), "Aeroporto": a, "Nome": mapa_nome.get(a, ""), **indicadores(g)}
-                            for a, g in df.groupby("aeroporto")]).sort_values(["Grupo", "Aeroporto"])
-        st.dataframe(tab, hide_index=True, width="stretch",
-                     column_config={c: st.column_config.NumberColumn(format="%.1f")
-                                    for c in ["Cobertura %", "OTP15 cheg. %", "OTP15 part. %",
-                                              "Atraso médio (min)", "Regularidade %"]})
+        ui.secao("Visão por aeroporto", texto="Faixa superior de cada bloco: média do OTP15 de chegadas e partidas.")
+        linhas = []
+        for a, g in df.groupby("aeroporto"):
+            i = indicadores(g)
+            linhas.append({"iata": a, "nome": mapa_nome.get(a, ""), "grupo": mapa_grupo.get(a, ""),
+                           "otp_cheg": i["OTP15 cheg. %"], "otp_part": i["OTP15 part. %"],
+                           "medidos": i["Medidos"], "programados": i["Já previstos"], "cobertura": i["Cobertura %"]})
+        linhas.sort(key=lambda l: (l["grupo"], l["iata"]))
+        ui.cartoes_aeroportos(linhas)
 
+        ui.secao("Evolução e status")
         col1, col2 = st.columns(2)
         with col1:
-            st.subheader("OTP15 por dia")
             med = df[df["status"].isin(["realizado", "estimado"])]
             if len(med):
                 dia = (med.groupby(["data_op", "arr_dep"])["pontual"].mean().mul(100).reset_index()
-                       .replace({"arr_dep": {"A": "Chegadas", "D": "Partidas"}}))
-                st.altair_chart(alt.Chart(dia).mark_line(point=True).encode(
-                    x=alt.X("data_op:T", title=None), y=alt.Y("pontual:Q", title="OTP15 %", scale=alt.Scale(domain=[0, 100])),
-                    color=alt.Color("arr_dep:N", title=None), tooltip=["data_op:T", "arr_dep", alt.Tooltip("pontual:Q", format=".1f")]),
-                    width="stretch")
+                       .replace({"arr_dep": {"A": "Chegadas", "D": "Partidas"}}).sort_values("data_op"))
+                dia["Dia"] = pd.to_datetime(dia["data_op"]).dt.strftime("%d/%m")
+                base = alt.Chart(dia).encode(
+                    x=alt.X("Dia:O", title=None, sort=None, axis=alt.Axis(labelAngle=0)),
+                    y=alt.Y("pontual:Q", title="OTP15 (%)", scale=alt.Scale(domain=[0, 100])),
+                    color=alt.Color("arr_dep:N", title=None, legend=alt.Legend(orient="top"),
+                                    scale=alt.Scale(domain=["Chegadas", "Partidas"], range=[ui.NAVY, ui.PETROLEO])),
+                    tooltip=[alt.Tooltip("Dia:O"), alt.Tooltip("arr_dep", title=""),
+                             alt.Tooltip("pontual:Q", title="OTP15 %", format=".1f")])
+                meta = alt.Chart(pd.DataFrame({"y": [80]})).mark_rule(color=ui.LIMA, strokeDash=[6, 4], size=2).encode(y="y:Q")
+                st.altair_chart((base.mark_line(point=True, strokeWidth=3) + meta)
+                                .properties(title="OTP15 por dia (linha verde = 80%)", height=380), width="stretch")
             else:
                 st.info("Ainda sem voos medidos no período.")
         with col2:
-            st.subheader("Status dos movimentos")
             cont = df.groupby(["aeroporto", "Status"]).size().reset_index(name="Movimentos")
             st.altair_chart(alt.Chart(cont).mark_bar().encode(
-                x=alt.X("Movimentos:Q", stack="normalize", title="% dos movimentos"),
-                y=alt.Y("aeroporto:N", title=None),
-                color=alt.Color("Status:N", scale=alt.Scale(domain=list(STATUS_COR), range=list(STATUS_COR.values()))),
-                tooltip=["aeroporto", "Status", "Movimentos"]), width="stretch")
+                x=alt.X("Movimentos:Q", stack="normalize", title=None, axis=alt.Axis(format="%")),
+                y=alt.Y("aeroporto:N", title=None, axis=alt.Axis(labelOverlap=False)),
+                color=alt.Color("Status:N", legend=alt.Legend(orient="top", columns=3, title=None),
+                                scale=alt.Scale(domain=list(STATUS_COR), range=list(STATUS_COR.values()))),
+                tooltip=["aeroporto", "Status", "Movimentos"]).properties(title="Status dos movimentos", height=380),
+                width="stretch")
+
+        with st.container(key="escuro_tabela"):
+            ui.secao("Indicadores", extra="detalhe por aeroporto", clara=True)
+            tab = pd.DataFrame([{"Grupo": mapa_grupo.get(a, ""), "Aeroporto": a, "Nome": mapa_nome.get(a, ""), **indicadores(g)}
+                                for a, g in df.groupby("aeroporto")]).sort_values(["Grupo", "Aeroporto"])
+            st.dataframe(tab, hide_index=True, width="stretch",
+                         column_config={c: st.column_config.NumberColumn(format="%.1f")
+                                        for c in ["Cobertura %", "OTP15 cheg. %", "OTP15 part. %",
+                                                  "Atraso médio (min)", "Regularidade %"]})
+            if k["Fora da coleta"]:
+                st.caption(f"{k['Fora da coleta']} movimentos do período são anteriores ao início da coleta "
+                           "e não entram nos indicadores.")
 
         alertas = df[df["status"].isin(["provavel_cancelado", "sem_dado"])]
         if len(alertas):
-            st.subheader(f"⚠️ Para confirmar com o aeroporto ({len(alertas)})")
+            ui.secao("Para confirmar", extra=f"{len(alertas)} movimentos",
+                     texto="Voos da malha que o Flightradar24 não encontrou — confirmar com o aeroporto.")
             st.dataframe(alertas[["aeroporto", "Prog. (local)", "n_voo", "arr_dep", "tipo_voo", "orig_dest", "Status"]]
-                         .sort_values("Prog. (local)"), hide_index=True, width="stretch")
+                         .sort_values("Prog. (local)"), hide_index=True, width="stretch",
+                         column_config={"aeroporto": "Aeroporto", "n_voo": "Voo", "arr_dep": "A/D",
+                                        "tipo_voo": "Tipo", "orig_dest": "Origem/Destino"})
 
 # --------------------------------------------------------------------------- voos
 with aba_voos:
+    ui.secao("Voos do período")
     if df.empty:
         st.info("Sem movimentos.")
     else:
@@ -219,7 +249,7 @@ with aba_voos:
 
 # --------------------------------------------------------------------------- malha
 with aba_malha:
-    st.subheader("Malha automática — SIROS/ANAC")
+    ui.secao("Malha Aérea", extra="SIROS/ANAC")
     _p = db.parametros(sb)
     st.caption(f"O coletor atualiza a malha pelo SIROS a cada 6 h (ontem, hoje e amanhã; horários em UTC). "
                f"Última sincronização: **{_p.get('siros_ultima_sync') or 'nunca'}** · "
@@ -236,7 +266,7 @@ with aba_malha:
             except Exception as e:
                 st.error(f"Não foi possível acessar o SIROS: {e}")
 
-    st.subheader("Carregar arquivo de malha (ex.: charters)")
+    ui.secao("Arquivo de malha", extra="charters")
     st.caption("Use para voos que não estão no SIROS, como os fretamentos de Carajás.")
     st.caption("Layout do arquivo de malha (ex.: CKS_W26_20261221.csv). Uma nova versão substitui os "
                "movimentos futuros ainda não medidos; voos já medidos não são alterados.")
@@ -262,7 +292,7 @@ with aba_malha:
                 st.success(f"{nome}: {r['inseridos']} movimentos enviados ({r['removidos']} futuros substituídos)")
             limpar_cache()
 
-    st.subheader("Malha carregada")
+    ui.secao("Malha carregada")
     resumo = db.buscar_tudo(sb.table("malha").select("aeroporto,data_op,arquivo"))
     if resumo:
         r = pd.DataFrame(resumo)
@@ -273,6 +303,7 @@ with aba_malha:
 
 # --------------------------------------------------------------------------- créditos
 with aba_cred:
+    ui.secao("Créditos", extra="API Flightradar24")
     params = db.parametros(sb)
     orcamento = int(params.get("orcamento_mensal", 30000))
     agora = datetime.now(timezone.utc)
@@ -295,7 +326,7 @@ with aba_cred:
         st.progress(min(1.0, gasto / orcamento))
         dia = (mes.assign(dia=mes["executado_em"].dt.tz_convert("America/Recife").dt.date)
                .groupby("dia")[["creditos_estimados", "itens", "chamadas"]].sum().reset_index())
-        st.altair_chart(alt.Chart(dia).mark_bar().encode(
+        st.altair_chart(alt.Chart(dia).mark_bar(color=ui.PETROLEO).encode(
             x=alt.X("dia:T", title=None), y=alt.Y("creditos_estimados:Q", title="Créditos/dia"),
             tooltip=["dia:T", "creditos_estimados", "itens", "chamadas"]), width="stretch")
         itens_30d = logs[logs["executado_em"] >= agora - timedelta(days=30)]["itens"].sum()
@@ -308,7 +339,7 @@ with aba_cred:
 
 # --------------------------------------------------------------------------- configuração
 with aba_cfg:
-    st.subheader("Tempos de táxi por aeroporto")
+    ui.secao("Tempos de táxi")
     st.caption("Usados para estimar o calço a partir do pouso/decolagem do FR24. Calibre com o RIMA mensal.")
     ed = st.data_editor(aeros[["iata", "icao", "nome", "tz", "taxi_out_min", "taxi_in_min", "ativo"]],
                         hide_index=True, disabled=["iata", "icao", "tz"], width="stretch")
@@ -319,7 +350,7 @@ with aba_cfg:
         limpar_cache()
         st.success("Salvo.")
 
-    st.subheader("Parâmetros do coletor")
+    ui.secao("Parâmetros do coletor")
     p = pd.DataFrame(sb.table("parametros").select("*").order("chave").execute().data)
     ped = st.data_editor(p, hide_index=True, disabled=["chave", "descricao"], width="stretch")
     if st.button("Salvar parâmetros"):
