@@ -8,6 +8,8 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
+import json
+
 import requests
 
 from .config import CIAS_ICAO
@@ -23,8 +25,32 @@ def baixar_voos(dia: date, base_url: str = BASE_URL, timeout: int = 120) -> list
     r = requests.get(f"{base_url}/api/voos", params={"dataReferencia": dia.strftime("%d%m%Y")},
                      headers={"Accept": "application/json"}, timeout=timeout)
     r.raise_for_status()
-    dados = r.json()
-    return dados if isinstance(dados, list) else dados.get("data", [])
+    return extrair_registros(r.text)
+
+
+def extrair_registros(conteudo) -> list[dict]:
+    """Aceita lista, objeto com a lista dentro, ou JSON 'embrulhado' em texto (várias camadas)."""
+    dados = conteudo
+    for _ in range(4):
+        if isinstance(dados, (str, bytes)):
+            texto = dados.decode("utf-8-sig") if isinstance(dados, bytes) else dados.lstrip("\ufeff")
+            dados = json.loads(texto)
+        elif isinstance(dados, dict):
+            listas = [v for v in dados.values() if isinstance(v, (list, str))]
+            if not listas:
+                return []
+            dados = dados.get("data", listas[0])
+        else:
+            break
+    if not isinstance(dados, list):
+        raise ValueError(f"Formato inesperado do SIROS: {type(dados).__name__}")
+    registros = []
+    for item in dados:
+        if isinstance(item, str):
+            item = json.loads(item)
+        if isinstance(item, dict):
+            registros.append(item)
+    return registros
 
 
 def tipo_voo(ds: str | None) -> str | None:
